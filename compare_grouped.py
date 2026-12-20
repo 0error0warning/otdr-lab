@@ -68,7 +68,11 @@ def bootstrap(ca,cb,boots,seed):
    if ma[k] is not None and mb[k] is not None:ds[k].append(mb[k]-ma[k])
  out={}
  for k,v in ds.items():
-  z=np.array(v);out[k]={'delta':mb0[k]-ma0[k]if ma0[k] is not None and mb0[k] is not None else None,'boot_mean':float(z.mean()),'p2_5':float(np.percentile(z,2.5)),'median':float(np.percentile(z,50)),'p97_5':float(np.percentile(z,97.5)),'boots':len(z)}
+  z=np.array(v)
+  point=mb0[k]-ma0[k]if ma0[k] is not None and mb0[k] is not None else None
+  if len(z):
+   out[k]={'delta':point,'boot_mean':float(z.mean()),'p2_5':float(np.percentile(z,2.5)),'median':float(np.percentile(z,50)),'p97_5':float(np.percentile(z,97.5)),'boots':len(z)}
+  else:out[k]={'delta':point,'boot_mean':None,'p2_5':None,'median':None,'p97_5':None,'boots':0}
  return out
 
 def transitions(a,b):
