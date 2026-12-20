@@ -1,0 +1,7 @@
+# Public tree: allow only reviewed files. Expand explicitly when adding tools.
+/*
+!/.gitignore
+!/README.md
+!/PROTOCOL.md
+!/evaluate.py
+!/test_evaluate.py
