@@ -4,4 +4,5 @@
 !/README.md
 !/PROTOCOL.md
 !/evaluate.py
+!/compare_grouped.py
 !/test_evaluate.py

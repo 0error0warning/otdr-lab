@@ -2,7 +2,7 @@
 
 Does a classifier need the full vibration trace, or just the changes between consecutive samples? This project compares those two representations for six-class φ-OTDR event classification. A wrong event label and a missed alarm have different consequences, so the evaluator reports both.
 
-**Available now:** a dependency-free Python evaluator and [the planned experiment](PROTOCOL.md). No training pipeline or new benchmark results are included in this release.
+**Available now:** a dependency-free Python evaluator, a NumPy-based clustered comparison tool and [the planned experiment](PROTOCOL.md). No training pipeline or new benchmark results are included in this release.
 
 ## Evaluate predictions
 
@@ -22,6 +22,16 @@ python3 evaluate.py raw.csv difference.csv
 ```
 
 The second form with two files pairs rows by ID, not order. It rejects missing IDs, duplicates and conflicting ground truth. `fixed` counts previously wrong predictions that became correct; `broken` counts the reverse. A wrong-to-wrong change is neither.
+
+## Compare clustered validation rows
+
+Adjacent windows exported from one acquisition are not independent rows. `compare_grouped.py` treats the filename stem before `_single_data_` as a dependent cluster, reports per-cluster changes and bootstraps clusters rather than individual rows:
+
+```sh
+python3 compare_grouped.py raw.csv difference.csv --boots 10000
+```
+
+The prefix rule is an audit assumption from the public filenames, not proof of the original recording-session boundary. The JSON output includes fixed/broken counts, per-cluster accuracy deltas, and bootstrap percentile intervals for accuracy, macro-F1, FNR and NAR. It requires NumPy; `evaluate.py` itself remains dependency-free.
 
 Labels in order: **0** background, **1** digging, **2** knocking, **3** watering, **4** shaking, **5** walking. Verify label order against your data release. Confusion matrix rows are true classes and columns are predictions. `pairs` counts both directions of a mix-up.
 

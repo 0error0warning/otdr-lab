@@ -41,3 +41,51 @@ class MetricsTest(unittest.TestCase):
                     read_predictions(path)
             path.write_text('id,true,pred\na,1,2\n', encoding='utf-8')
             self.assertEqual(read_predictions(path), {'a': (1, 2)})
+
+
+class GroupedComparisonTest(unittest.TestCase):
+    def test_cluster_and_arrange(self):
+        from compare_grouped import arrange, cluster
+
+        self.assertEqual(cluster('02_dig/220117_dy_dig_06_single_data_42.mat'), '02_dig/220117_dy_dig_06')
+        a = {
+            '02_dig/g1_single_data_1.mat': (1, 1),
+            '02_dig/g1_single_data_2.mat': (1, 0),
+            '01_background/g2_single_data_1.mat': (0, 0),
+        }
+        b = {
+            '02_dig/g1_single_data_1.mat': (1, 1),
+            '02_dig/g1_single_data_2.mat': (1, 1),
+            '01_background/g2_single_data_1.mat': (0, 0),
+        }
+        keys, ca, cb, sizes = arrange(a, b)
+        self.assertEqual(keys, ['01_background/g2', '02_dig/g1'])
+        self.assertEqual(sizes.tolist(), [1, 2])
+        self.assertEqual(int(ca[1].trace()), 1)
+        self.assertEqual(int(cb[1].trace()), 2)
+
+    def test_metric_definitions(self):
+        from compare_grouped import metrics
+        import numpy as np
+
+        # One background false alarm and one missed event among six true events.
+        cm = np.array([[1, 1, 0, 0, 0, 0], [1, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1]])
+        result = metrics(cm)
+        self.assertEqual(result['fnr'], 1 / 6)
+        self.assertEqual(result['nar'], 1 / 6)
+
+    def test_bootstrap_shape(self):
+        from compare_grouped import bootstrap
+        import numpy as np
+
+        ca = np.zeros((2, 6, 6), dtype=np.int64)
+        cb = np.zeros((2, 6, 6), dtype=np.int64)
+        for cls in range(6):
+            ca[0, cls, cls] = 1
+            cb[0, cls, cls] = 1
+            ca[1, cls, cls] = 1
+            cb[1, cls, cls] = 1
+        out = bootstrap(ca, cb, boots=5, seed=1)
+        self.assertEqual(set(out), {'accuracy', 'macro_f1', 'fnr', 'nar'})
+        self.assertEqual(out['accuracy']['boots'], 5)
+        self.assertEqual(out['accuracy']['delta'], 0)
