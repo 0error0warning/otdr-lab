@@ -35,8 +35,19 @@ def score(records):
     matrix = [[0] * K for _ in LABELS]
     for truth, pred in records.values():
         matrix[truth][pred] += 1
-    n = len(records)
+    return score_matrix(matrix)
+
+
+def score_matrix(matrix):
+    """Use exactly the same denominators for public counts and private rows."""
+    if len(matrix) != K or any(len(row) != K for row in matrix):
+        raise ValueError('expected a 6 by 6 confusion matrix')
+    if any(type(n) is not int or n < 0 for row in matrix for n in row):
+        raise ValueError('expected nonnegative integer counts')
     support = list(map(sum, matrix))
+    n = sum(support)
+    if not n:
+        raise ValueError('empty confusion matrix')
     predicted = list(map(sum, zip(*matrix)))
     hits = [matrix[i][i] for i in range(K)]
     f1 = [ratio(2 * hits[i], support[i] + predicted[i]) for i in range(K)]
@@ -49,13 +60,18 @@ def score(records):
             if count:
                 pairs.append({'labels': [LABELS[i], LABELS[j]], 'count': count})
     return {
-        'n': n, 'accuracy': sum(hits) / n,
+        'n': n,
+        'accuracy': sum(hits) / n,
         'macro_f1': sum(v for v in f1 if v is not None) / K if all(support) else None,
-        'class_f1': dict(zip(LABELS, f1)), 'support': dict(zip(LABELS, support)),
-        'false_alarms': false_alarms, 'missed_events': missed,
+        'class_f1': dict(zip(LABELS, f1)),
+        'support': dict(zip(LABELS, support)),
+        'false_alarms': false_alarms,
+        'missed_events': missed,
+        'wrong_type': n - sum(hits) - missed - false_alarms,
         'nar': ratio(false_alarms, n - predicted[0]),
         'fnr': ratio(missed, n - support[0]),
-        'confusion': matrix, 'pairs': sorted(pairs, key=lambda p: -p['count']),
+        'confusion': matrix,
+        'pairs': sorted(pairs, key=lambda p: -p['count']),
     }
 
 

@@ -1,8 +1,23 @@
-# Public tree: allow only reviewed files. Expand explicitly when adding tools.
+# Public release allowlist. Keep raw data, weights and experiment folders local.
 /*
 !/.gitignore
 !/README.md
+!/README.zh-CN.md
 !/PROTOCOL.md
+!/RESULTS.md
 !/evaluate.py
 !/compare_grouped.py
 !/test_evaluate.py
+!/test_pipeline.py
+!/split.py
+!/train.py
+!/cascade.py
+!/recount.py
+!/figures.py
+!/model.py
+!/requirements.txt
+!/results/
+/results/*
+!/results/validation.json
+!/results/tradeoff.svg
+!/results/charts.png

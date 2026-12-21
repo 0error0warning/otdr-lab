@@ -1,95 +1,157 @@
-#!/usr/bin/env python3
-"""Paired validation comparison with prefix-cluster bootstrap.
+"""Paired prefix-cluster bootstrap for local validation CSVs; output includes IDs."""
 
-Input CSVs must have columns id,true,pred. IDs are matched exactly. The cluster
-is the filename stem before `_single_data_`; rows lacking that marker form their
-own filename-stem cluster. This is a validation-analysis tool, not proof that the
-prefix is the true physical acquisition session.
-"""
-import argparse,csv,json,re
+import argparse
 from collections import defaultdict
-from pathlib import Path
+import json
+
 import numpy as np
 
-LABELS=['background','digging','knocking','watering','shaking','walking']
-K=6
+from evaluate import K, compare, read_predictions as read, score_matrix
 
-def read(path):
- out={}
- with Path(path).open(encoding='utf-8-sig',newline='')as f:
-  r=csv.DictReader(f)
-  if r.fieldnames!=['id','true','pred']:raise ValueError('expected id,true,pred header')
-  for row in r:
-   q=row['id']
-   if not q or q in out:raise ValueError('missing or duplicate id')
-   out[q]=(int(row['true']),int(row['pred']))
- if not out:raise ValueError('empty file')
- return out
 
-def cluster(q):
- return q.rsplit('_single_data_',1)[0] if '_single_data_' in q else q.rsplit('.',1)[0]
+def cluster(key):
+    if '_single_data_' in key:
+        return key.rsplit('_single_data_', 1)[0]
+    return key.rsplit('.', 1)[0]
+
 
 def cm_of(pairs):
- cm=np.zeros((K,K),dtype=np.int64)
- for t,p in pairs:cm[t,p]+=1
- return cm
+    matrix = np.zeros((K, K), dtype=np.int64)
+    for t, p in pairs:
+        matrix[t, p] += 1
+    return matrix
 
-def div(num,den):return float(num/den)if den else None
 
 def metrics(cm):
- cm=np.asarray(cm);n=int(cm.sum());support=cm.sum(1);pred=cm.sum(0);hit=np.diag(cm)
- f1=np.zeros(K,dtype=float)
- valid=(support+pred)>0
- f1[valid]=2*hit[valid]/(support[valid]+pred[valid])
- missed=int(cm[1:,0].sum());false=int(support[0]-cm[0,0])
- return {'n':n,'accuracy':float(hit.sum()/n),'macro_f1':float(f1.mean())if bool((support>0).all())else None,'fnr':div(missed,int(support[1:].sum())),'nar':div(false,int(pred[1:].sum())),'confusion':cm.astype(int).tolist(),'support':support.astype(int).tolist(),'class_f1':dict(zip(LABELS,map(float,f1)))}
+    result = score_matrix(np.asarray(cm).tolist())
+    result['support'] = list(result['support'].values())
+    return result
 
-def arrange(a,b):
- if set(a)!=set(b):raise ValueError('sample IDs differ')
- groups=defaultdict(list)
- for q in a:
-  if a[q][0]!=b[q][0]:raise ValueError('ground truth conflict for '+q)
-  groups[cluster(q)].append(q)
- keys=sorted(groups)
- ca=[];cb=[];sizes=[]
- for g in keys:
-  ca.append(cm_of(a[q]for q in groups[g]));cb.append(cm_of(b[q]for q in groups[g]));sizes.append(len(groups[g]))
- return keys,np.array(ca),np.array(cb),np.array(sizes)
 
-def bootstrap(ca,cb,boots,seed):
- rng=np.random.default_rng(seed);C=len(ca);idx=np.arange(C)
- keys=('accuracy','macro_f1','fnr','nar');ds={k:[]for k in keys}
- ma0=metrics(ca.sum(0));mb0=metrics(cb.sum(0))
- for _ in range(boots):
-  mult=np.bincount(rng.integers(0,C,C),minlength=C).astype(np.int64)
-  xa=np.tensordot(mult,ca,axes=1);xb=np.tensordot(mult,cb,axes=1)
-  ma=metrics(xa);mb=metrics(xb)
-  for k in keys:
-   if ma[k] is not None and mb[k] is not None:ds[k].append(mb[k]-ma[k])
- out={}
- for k,v in ds.items():
-  z=np.array(v)
-  point=mb0[k]-ma0[k]if ma0[k] is not None and mb0[k] is not None else None
-  if len(z):
-   out[k]={'delta':point,'boot_mean':float(z.mean()),'p2_5':float(np.percentile(z,2.5)),'median':float(np.percentile(z,50)),'p97_5':float(np.percentile(z,97.5)),'boots':len(z)}
-  else:out[k]={'delta':point,'boot_mean':None,'p2_5':None,'median':None,'p97_5':None,'boots':0}
- return out
+def arrange(a, b):
+    compare(a, b)  # checks IDs and true labels before any grouping
+    groups = defaultdict(list)
+    for key in a:
+        groups[cluster(key)].append(key)
+    prefixes = sorted(groups)
 
-def transitions(a,b):
- fixed=[];broken=[];other=0
- for q,(t,old)in a.items():
-  new=b[q][1]
-  if old!=t and new==t:fixed.append((q,t,old,new))
-  elif old==t and new!=t:broken.append((q,t,old,new))
-  elif old!=new:other+=1
- return fixed,broken,other
+    def matrices(records):
+        return np.stack([cm_of(records[q] for q in groups[g]) for g in prefixes])
+
+    sizes = np.array([len(groups[g]) for g in prefixes])
+    return prefixes, matrices(a), matrices(b), sizes
+
+
+def _rates(batch):
+    support = batch.sum(axis=2)
+    predicted = batch.sum(axis=1)
+    diagonal = batch.diagonal(axis1=1, axis2=2)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        f1 = (2 * diagonal / (support + predicted)).mean(axis=1)
+        f1[(support == 0).any(axis=1)] = np.nan
+        return {
+            'accuracy': diagonal.sum(axis=1) / support.sum(axis=1),
+            'macro_f1': f1,
+            'fnr': batch[:, 1:, 0].sum(axis=1) / support[:, 1:].sum(axis=1),
+            'nar': batch[:, 0, 1:].sum(axis=1) / predicted[:, 1:].sum(axis=1),
+        }
+
+
+def bootstrap(ca, cb, boots=10000, seed=7):
+    """Resample complete validation groups, using the same draw for both models."""
+    if boots <= 0 or not len(ca) or ca.shape != cb.shape or ca.shape[1:] != (K, K):
+        raise ValueError('Expected matching groups of 6 by 6 counts and a positive draw count')
+    if not np.array_equal(ca.sum(axis=2), cb.sum(axis=2)):
+        raise ValueError('True class support differs within groups')
+    rng = np.random.default_rng(seed)
+    n = len(ca)
+    before, after = metrics(ca.sum(axis=0)), metrics(cb.sum(axis=0))
+    deltas = defaultdict(list)
+    for start in range(0, boots, 512):
+        draw = rng.integers(0, n, size=(min(512, boots - start), n))
+        weights = np.stack([np.bincount(row, minlength=n) for row in draw]).astype(float)
+        a, b = [_rates((weights @ group.reshape(n, -1)).reshape(-1, K, K)) for group in (ca, cb)]
+        for key in a:
+            deltas[key].append(b[key] - a[key])
+    results = {}
+    for key, parts in deltas.items():
+        values = np.concatenate(parts)
+        valid = values[np.isfinite(values)]
+        point = None if None in (before[key], after[key]) else after[key] - before[key]
+        if valid.size:
+            lo, mid, hi = np.percentile(valid, [2.5, 50, 97.5]).tolist()
+        else:
+            lo = mid = hi = None
+        results[key] = {
+            'delta': point,
+            'boot_mean': float(valid.mean()) if valid.size else None,
+            'p2_5': lo,
+            'median': mid,
+            'p97_5': hi,
+            'boots': int(valid.size),
+        }
+    return results
+
+
+def transitions(a, b):
+    fixed, broken, other = [], [], 0
+    for key, (truth, old) in a.items():
+        new = b[key][1]
+        if old != truth and new == truth:
+            fixed.append((key, truth, old, new))
+        elif old == truth and new != truth:
+            broken.append((key, truth, old, new))
+        elif old != new:
+            other += 1
+    return fixed, broken, other
+
 
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('baseline');ap.add_argument('candidate');ap.add_argument('--boots',type=int,default=10000);ap.add_argument('--seed',type=int,default=7);args=ap.parse_args()
- a=read(args.baseline);b=read(args.candidate);keys,ca,cb,sizes=arrange(a,b);ma=metrics(ca.sum(0));mb=metrics(cb.sum(0));fixed,broken,other=transitions(a,b)
- per_cluster=[]
- for i,g in enumerate(keys):
-  xa=metrics(ca[i]);xb=metrics(cb[i]);per_cluster.append({'cluster':g,'n':int(sizes[i]),'baseline_accuracy':xa['accuracy'],'candidate_accuracy':xb['accuracy'],'delta_accuracy':xb['accuracy']-xa['accuracy'],'baseline_errors':int(sizes[i]-ca[i].trace()),'candidate_errors':int(sizes[i]-cb[i].trace())})
- out={'assumption':'filename prefix before _single_data_ is treated as a dependent cluster; this is an audit assumption, not proven acquisition metadata','clusters':len(keys),'rows':ma['n'],'cluster_size':{'min':int(sizes.min()),'median':float(np.median(sizes)),'max':int(sizes.max()),'mean':float(sizes.mean())},'baseline':ma,'candidate':mb,'paired':{'fixed':len(fixed),'broken':len(broken),'net_correct':len(fixed)-len(broken),'other_changed_wrong_to_wrong':other},'cluster_bootstrap_delta_candidate_minus_baseline':bootstrap(ca,cb,args.boots,args.seed),'worst_regressions':sorted(per_cluster,key=lambda x:x['delta_accuracy'])[:10],'largest_gains':sorted(per_cluster,key=lambda x:-x['delta_accuracy'])[:10],'fixed_examples':fixed[:20],'broken_examples':broken[:20]}
- print(json.dumps(out,indent=2,allow_nan=False))
-if __name__=='__main__':main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('baseline')
+    parser.add_argument('candidate')
+    parser.add_argument('--boots', type=int, default=10000)
+    parser.add_argument('--seed', type=int, default=7)
+    args = parser.parse_args()
+    a, b = read(args.baseline), read(args.candidate)
+    keys, ca, cb, sizes = arrange(a, b)
+    fixed, broken, other = transitions(a, b)
+    changes = []
+    for g, n, x, y in zip(keys, sizes, ca, cb, strict=True):
+        acc0 = float(x.trace() / n)
+        acc1 = float(y.trace() / n)
+        changes.append(
+            dict(
+                cluster=g,
+                n=int(n),
+                baseline_accuracy=acc0,
+                candidate_accuracy=acc1,
+                delta_accuracy=acc1 - acc0,
+                baseline_errors=int(n - x.trace()),
+                candidate_errors=int(n - y.trace()),
+            )
+        )
+    output = {
+        'assumption': 'Filename prefix is a dependence proxy, not verified session metadata.',
+        'clusters': len(keys),
+        'rows': len(a),
+        'cluster_size': dict(
+            min=int(sizes.min()),
+            median=float(np.median(sizes)),
+            max=int(sizes.max()),
+            mean=float(sizes.mean()),
+        ),
+        'baseline': metrics(ca.sum(0)),
+        'candidate': metrics(cb.sum(0)),
+        'paired': {**compare(a, b), 'other_changed_wrong_to_wrong': other},
+        'cluster_bootstrap_delta_candidate_minus_baseline': bootstrap(ca, cb, args.boots, args.seed),
+        'worst_regressions': sorted(changes, key=lambda c: c['delta_accuracy'])[:10],
+        'largest_gains': sorted(changes, key=lambda c: -c['delta_accuracy'])[:10],
+        'fixed_examples': fixed[:20],
+        'broken_examples': broken[:20],
+    }
+    print(json.dumps(output, indent=2, allow_nan=False))
+
+
+if __name__ == '__main__':
+    main()

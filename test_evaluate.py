@@ -47,7 +47,7 @@ class GroupedComparisonTest(unittest.TestCase):
     def test_cluster_and_arrange(self):
         from compare_grouped import arrange, cluster
 
-        self.assertEqual(cluster('02_dig/220117_dy_dig_06_single_data_42.mat'), '02_dig/220117_dy_dig_06')
+        self.assertEqual(cluster('02_dig/group_a_single_data_42.mat'), '02_dig/group_a')
         a = {
             '02_dig/g1_single_data_1.mat': (1, 1),
             '02_dig/g1_single_data_2.mat': (1, 0),
@@ -69,7 +69,16 @@ class GroupedComparisonTest(unittest.TestCase):
         import numpy as np
 
         # One background false alarm and one missed event among six true events.
-        cm = np.array([[1, 1, 0, 0, 0, 0], [1, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1]])
+        cm = np.array(
+            [
+                [1, 1, 0, 0, 0, 0],
+                [1, 1, 0, 0, 0, 0],
+                [0, 0, 1, 0, 0, 0],
+                [0, 0, 0, 1, 0, 0],
+                [0, 0, 0, 0, 1, 0],
+                [0, 0, 0, 0, 0, 1],
+            ]
+        )
         result = metrics(cm)
         self.assertEqual(result['fnr'], 1 / 6)
         self.assertEqual(result['nar'], 1 / 6)
